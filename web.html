@@ -1,0 +1,1982 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数据标注工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3B82F6',
+                        secondary: '#10B981',
+                        accent: '#6366F1',
+                        danger: '#EF4444',
+                        dark: '#1E293B',
+                        light: '#F8FAFC'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .annotation-canvas {
+                @apply absolute cursor-crosshair;
+            }
+            .status-indicator {
+                @apply w-3 h-3 rounded-full inline-block mr-2;
+            }
+            .btn-primary {
+                @apply bg-primary hover:bg-primary/90 text-white font-medium py-2 px-4 rounded-lg transition-all duration-200;
+            }
+            .btn-secondary {
+                @apply bg-secondary hover:bg-secondary/90 text-white font-medium py-2 px-4 rounded-lg transition-all duration-200;
+            }
+            .btn-danger {
+                @apply bg-danger hover:bg-danger/90 text-white font-medium py-2 px-4 rounded-lg transition-all duration-200;
+            }
+            .card {
+                @apply bg-white rounded-xl shadow-md p-4 transition-all duration-300 hover:shadow-lg;
+            }
+            .scrollbar-thin {
+                scrollbar-width: thin;
+            }
+            .scrollbar-thin::-webkit-scrollbar {
+                width: 4px;
+                height: 4px;
+            }
+            .scrollbar-thin::-webkit-scrollbar-thumb {
+                background-color: rgba(156, 163, 175, 0.5);
+                border-radius: 2px;
+            }
+            .error-details {
+                @apply text-sm bg-red-50 p-3 rounded-lg mt-2 text-red-700 border border-red-100;
+            }
+            .click-type {
+                @apply text-xs px-2 py-0.5 rounded-full;
+            }
+            .left-click {
+                @apply bg-green-100 text-green-800;
+            }
+            .right-click {
+                @apply bg-blue-100 text-blue-800;
+            }
+            .image-wrapper {
+                @apply relative inline-block;
+            }
+            .point-selector {
+                @apply max-h-32 overflow-y-auto scrollbar-thin border border-gray-200 rounded-lg p-2 bg-gray-50 mt-2;
+            }
+        }
+    </style>
+    <style>
+        /* 画布和图像样式修复 */
+        #image-container {
+            position: relative;
+            min-height: 300px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .annotation-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 10;
+            pointer-events: auto;
+        }
+
+        #annotation-image {
+            position: relative;
+            z-index: 5;
+            max-width: 100%;
+            height: auto;
+        }
+
+        .image-wrapper {
+            position: relative;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen font-sans text-dark">
+    <!-- 顶部导航栏 -->
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <i class="fa fa-pencil-square-o text-primary text-2xl"></i>
+                <h1 class="text-xl font-bold text-dark">数据标注工具</h1>
+            </div>
+            <div class="flex items-center space-x-6">
+                <div class="flex items-center">
+                    <span id="connection-status-indicator" class="status-indicator bg-gray-400"></span>
+                    <span id="connection-status-text">未连接</span>
+                </div>
+                <div class="flex items-center">
+                    <span id="model-status-indicator" class="status-indicator bg-gray-400"></span>
+                    <span id="model-status-text">模型未加载</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6">
+        <!-- 服务器配置 -->
+        <section class="mb-6">
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-server text-primary mr-2"></i>
+                    服务器设置
+                </h2>
+                <div class="flex">
+                    <input type="text" id="server-address" class="flex-1 border border-gray-300 rounded-l-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50" 
+                           placeholder="服务器地址" value="localhost:8000">
+                    <button id="connect-server" class="btn-primary rounded-l-none">
+                        <i class="fa fa-connectdevelop mr-1"></i> 连接
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 配置区域 -->
+        <section class="mb-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <!-- 文件夹选择 -->
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-folder-open text-primary mr-2"></i>
+                    选择标注文件夹
+                </h2>
+                <div class="space-y-4">
+                    <div class="flex">
+                        <input type="text" id="folder-path" class="flex-1 border border-gray-300 rounded-l-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50" placeholder="文件夹路径">
+                        <button id="browse-folder" class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded-r-lg transition-colors">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="select-folder" class="btn-primary text-sm">
+                            <i class="fa fa-check mr-1"></i> 选择文件夹
+                        </button>
+                        <button id="refresh-folders" class="bg-gray-200 hover:bg-gray-300 text-dark font-medium py-2 px-4 rounded-lg transition-all duration-200 text-sm">
+                            <i class="fa fa-refresh mr-1"></i> 刷新
+                        </button>
+                    </div>
+                    <div class="mt-2 h-40 overflow-y-auto scrollbar-thin border border-gray-200 rounded-lg p-2 bg-gray-50">
+                        <ul id="folder-list" class="space-y-1 text-sm">
+                            <!-- 文件夹列表将在这里动态生成 -->
+                        </ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 模型选择 -->
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-cogs text-accent mr-2"></i>
+                    选择模型和配置
+                </h2>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">模型文件 (.pt)</label>
+                        <select id="model-checkpoint" class="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent/50 text-sm">
+                            <option value="">请选择模型文件</option>
+                            <!-- 模型文件将在这里动态生成 -->
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">配置文件 (.yaml)</label>
+                        <select id="model-config" class="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent/50 text-sm">
+                            <option value="">请选择配置文件</option>
+                            <!-- 配置文件将在这里动态生成 -->
+                        </select>
+                    </div>
+                    <button id="load-model" class="btn-secondary w-full">
+                        <i class="fa fa-play mr-1"></i> 加载模型
+                    </button>
+                </div>
+            </div>
+
+            <!-- 类别管理 -->
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-tags text-accent mr-2"></i>
+                    类别管理
+                </h2>
+                <div class="space-y-4">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">新建类别ID</label>
+                            <input type="number" id="new-category-key" class="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent/50 text-sm" min="1" value="1">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">类别名称</label>
+                            <input type="text" id="new-category-name" class="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent/50 text-sm" placeholder="例如：汽车">
+                        </div>
+                    </div>
+                    <button id="add-category" class="btn-primary w-full text-sm">
+                        <i class="fa fa-plus mr-1"></i> 添加类别
+                    </button>
+
+                    <div class="mt-2">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">选择已有类别</label>
+                        <select id="existing-categories-select" class="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50 text-sm">
+                            <option value="">-- 选择一个类别 --</option>
+                            <!-- 选项将根据已有类别动态生成 -->
+                        </select>
+                    </div>
+                    
+                    <div id="category-details" class="hidden bg-gray-50 p-3 rounded-lg text-sm">
+                        <div class="font-medium mb-2">类别详情</div>
+                        <div class="space-y-1">
+                            <div>类别名称: <span id="category-class">-</span></div>
+                            <div>对象ID: <span id="category-obj-id">-</span></div>
+                            <div>当前帧点数: <span id="category-point-count">-</span></div>
+                        </div>
+                        <div class="mt-2 flex justify-end">
+                            <button id="use-this-category" class="btn-secondary text-xs px-3 py-1">
+                                使用此类别标注
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="h-24 overflow-y-auto scrollbar-thin border border-gray-200 rounded-lg p-2 bg-gray-50">
+                        <div id="categories-list" class="space-y-2 text-sm">
+                            <!-- 类别列表将在这里动态生成 -->
+                            <div class="text-gray-500 italic">暂无类别定义</div>
+                        </div>
+                    </div>
+                    <div class="text-xs text-gray-500">
+                        提示：左键点击添加点(标签1)，右键点击添加点(标签0)
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 标注区域 -->
+        <section class="mb-6">
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-image text-primary mr-2"></i>
+                    图像标注 (当前帧: <span id="current-frame-idx">0</span>)
+                </h2>
+                
+                <!-- 图像导航 -->
+                <div class="flex justify-between items-center mb-4">
+                    <button id="prev-image" class="btn-primary" disabled>
+                        <i class="fa fa-arrow-left mr-1"></i> 上一张
+                    </button>
+                    <div class="text-center">
+                        <span id="image-info" class="text-sm text-gray-600">未选择图像</span>
+                    </div>
+                    <button id="next-image" class="btn-primary" disabled>
+                        下一张 <i class="fa fa-arrow-right ml-1"></i>
+                    </button>
+                </div>
+                
+                <!-- 图像显示和标注区域 -->
+                <div class="bg-gray-100 rounded-lg overflow-hidden flex justify-center items-center" id="image-container">
+                    <div class="text-gray-500 text-center p-8" id="no-image-message">
+                        <i class="fa fa-picture-o text-5xl mb-4 opacity-30"></i>
+                        <p>请先选择包含图像的文件夹</p>
+                    </div>
+                    <div class="image-wrapper hidden" id="image-wrapper">
+                        <img id="annotation-image" class="max-w-full" alt="待标注图像">
+                        <canvas id="annotation-canvas" class="annotation-canvas"></canvas>
+                    </div>
+                </div>
+                
+                <!-- 标注点控制 -->
+                <div class="mt-4 flex flex-wrap gap-2 justify-between items-center">
+                    <div class="flex gap-2">
+                        <button id="clear-points" class="btn-danger text-sm">
+                            <i class="fa fa-trash mr-1"></i> 清除所有点
+                        </button>
+                        <button id="delete-point" class="bg-gray-200 hover:bg-gray-300 text-dark font-medium py-2 px-4 rounded-lg transition-all duration-200 text-sm">
+                            <i class="fa fa-times mr-1"></i> 删除选中点
+                        </button>
+                    </div>
+                    <div class="flex gap-2">
+                        <div class="flex items-center bg-gray-100 rounded-lg px-3 py-2">
+                            <label class="text-sm mr-2">当前标注类别:</label>
+                            <select id="new-point-key" class="border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-primary">
+                                <!-- 选项将根据定义的类别动态生成 -->
+                            </select>
+                        </div>
+                        <button id="run-inference" class="btn-secondary text-sm" disabled>
+                            <i class="fa fa-bolt mr-1"></i> 运行推理
+                        </button>
+                        <button id="batch-process" class="btn-primary text-sm" disabled>
+                            <i class="fa fa-cogs mr-1"></i> 批量标注
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- 标注点列表 -->
+                <div class="mt-4">
+                    <h3 class="text-sm font-medium text-gray-700 mb-2">标注点列表</h3>
+                    <div class="h-40 overflow-y-auto scrollbar-thin border border-gray-200 rounded-lg p-2 bg-gray-50">
+                        <div id="points-list" class="space-y-2 text-sm">
+                            <!-- 标注点列表将在这里动态生成 -->
+                            <div class="text-gray-500 italic">没有标注点</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 数据结构预览 -->
+        <section class="mb-6">
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-code text-accent mr-2"></i>
+                    数据结构预览
+                </h2>
+                <div class="bg-gray-50 p-4 rounded-lg text-sm overflow-x-auto max-h-40 scrollbar-thin font-mono">
+                    <pre id="data-structure-preview">{
+  "class": "",
+  "ann_obj_id": 1,
+  "ann_frame_idx": 0,
+  "points": [],
+  "labels": []
+}</pre>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 结果展示区域 -->
+        <section>
+            <div class="card">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-bar-chart text-accent mr-2"></i>
+                    推理结果
+                </h2>
+                <div id="inference-results" class="min-h-[200px] flex items-center justify-center text-gray-500">
+                    <p>推理结果将显示在这里</p>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="bg-white border-t border-gray-200 py-4 mt-8">
+        <div class="container mx-auto px-4 text-center text-sm text-gray-500">
+            <p>数据标注工具 &copy; 2023</p>
+        </div>
+    </footer>
+
+    <script>
+        // 全局状态
+        const state = {
+            currentFolder: '',
+            currentImage: '',
+            currentImageIndex: -1,
+            totalImages: 0,
+            annotatedObjects: {}, // {ann_obj_id: {class, ann_obj_id, ann_frame_idx, points: [{x, y, label}, ...]}}
+            nextPointId: 1,
+            selectedPointId: null,
+            categories: {},
+            usedAnnObjIds: new Set(),
+            connection: null,
+            isConnected: false,
+            modelLoaded: false,
+            imageLoaded: false,
+            serverAddress: 'localhost:8000',
+            scaleFactor: 0.7,
+            originalImageWidth: 0,
+            originalImageHeight: 0,
+            scaledImageWidth: 0,
+            scaledImageHeight: 0,
+            imageContainerRect: null,
+            showDebugInfo: true // 调试用
+        };
+
+        // DOM 元素
+        const elements = {
+            serverAddress: document.getElementById('server-address'),
+            connectServer: document.getElementById('connect-server'),
+            folderPath: document.getElementById('folder-path'),
+            browseFolder: document.getElementById('browse-folder'),
+            selectFolder: document.getElementById('select-folder'),
+            refreshFolders: document.getElementById('refresh-folders'),
+            folderList: document.getElementById('folder-list'),
+            modelCheckpoint: document.getElementById('model-checkpoint'),
+            modelConfig: document.getElementById('model-config'),
+            loadModel: document.getElementById('load-model'),
+            prevImage: document.getElementById('prev-image'),
+            nextImage: document.getElementById('next-image'),
+            imageInfo: document.getElementById('image-info'),
+            currentFrameIdx: document.getElementById('current-frame-idx'),
+            imageContainer: document.getElementById('image-container'),
+            noImageMessage: document.getElementById('no-image-message'),
+            imageWrapper: document.getElementById('image-wrapper'),
+            annotationImage: document.getElementById('annotation-image'),
+            annotationCanvas: document.getElementById('annotation-canvas'),
+            clearPoints: document.getElementById('clear-points'),
+            deletePoint: document.getElementById('delete-point'),
+            pointsList: document.getElementById('points-list'),
+            runInference: document.getElementById('run-inference'),
+            inferenceResults: document.getElementById('inference-results'),
+            connectionStatusIndicator: document.getElementById('connection-status-indicator'),
+            connectionStatusText: document.getElementById('connection-status-text'),
+            modelStatusIndicator: document.getElementById('model-status-indicator'),
+            modelStatusText: document.getElementById('model-status-text'),
+            newCategoryKey: document.getElementById('new-category-key'),
+            newCategoryName: document.getElementById('new-category-name'),
+            addCategory: document.getElementById('add-category'),
+            categoriesList: document.getElementById('categories-list'),
+            newPointKey: document.getElementById('new-point-key'),
+            existingCategoriesSelect: document.getElementById('existing-categories-select'),
+            categoryDetails: document.getElementById('category-details'),
+            categoryClass: document.getElementById('category-class'),
+            categoryObjId: document.getElementById('category-obj-id'),
+            categoryPointCount: document.getElementById('category-point-count'),
+            useThisCategory: document.getElementById('use-this-category'),
+            dataStructurePreview: document.getElementById('data-structure-preview'),
+            batchProcess: document.getElementById('batch-process')
+        };
+
+        // 画布上下文
+        let canvasCtx;
+
+        // 初始化函数
+        function init() {
+            canvasCtx = elements.annotationCanvas.getContext('2d');
+            state.serverAddress = elements.serverAddress.value.trim() || 'localhost:8000';
+            connectWebSocket();
+            addEventListeners();
+            updateCategorySelection();
+            updateDataStructurePreview();
+            updateExistingCategoriesSelect();
+        }
+
+        // 建立 WebSocket 连接
+        function connectWebSocket() {
+            if (state.connection) {
+                state.connection.close();
+            }
+            
+            try {
+                const serverAddress = elements.serverAddress.value.trim() || 'localhost:8000';
+                state.serverAddress = serverAddress;
+                const wsUrl = `ws://${serverAddress}/ws/status`;
+                state.connection = new WebSocket(wsUrl);
+                
+                state.connection.onopen = () => {
+                    updateConnectionStatus(true);
+                    loadFolders();
+                    loadModelFiles();
+                };
+                
+                state.connection.onclose = () => {
+                    updateConnectionStatus(false);
+                };
+                
+                state.connection.onerror = (error) => {
+                    console.error('WebSocket 错误:', error);
+                    updateConnectionStatus(false);
+                    alert(`无法连接到服务器: ${serverAddress}\n请检查服务器是否已启动并且地址正确`);
+                };
+                
+                state.connection.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'status') {
+                        updateConnectionStatus(data.connected);
+                        updateModelStatus(data.model_loaded);
+                        state.currentFolder = data.current_folder;
+                        state.totalImages = data.image_count;
+                        state.currentImageIndex = data.current_image_index;
+                        updateImageNavigation();
+                        elements.folderPath.value = state.currentFolder;
+                        elements.currentFrameIdx.textContent = state.currentImageIndex;
+                    }
+                };
+            } catch (error) {
+                console.error('创建WebSocket连接失败:', error);
+                updateConnectionStatus(false);
+                alert(`连接错误: ${error.message}`);
+            }
+        }
+
+        // 更新连接状态
+        function updateConnectionStatus(connected) {
+            state.isConnected = connected;
+            if (connected) {
+                elements.connectionStatusIndicator.className = 'status-indicator bg-green-500';
+                elements.connectionStatusText.textContent = `已连接到 ${state.serverAddress}`;
+            } else {
+                elements.connectionStatusIndicator.className = 'status-indicator bg-red-500';
+                elements.connectionStatusText.textContent = `未连接到 ${state.serverAddress}`;
+            }
+
+            elements.selectFolder.disabled = !connected;
+            elements.loadModel.disabled = !connected;
+            elements.runInference.disabled = !connected || !state.modelLoaded;
+            elements.batchProcess.disabled = !connected || !state.modelLoaded || !state.currentFolder;
+        }
+
+        // 更新模型状态
+        function updateModelStatus(loaded) {
+            state.modelLoaded = loaded;
+            if (loaded) {
+                elements.modelStatusIndicator.className = 'status-indicator bg-green-500';
+                elements.modelStatusText.textContent = '模型已加载';
+                elements.runInference.disabled = false;
+                elements.batchProcess.disabled = !state.currentFolder;
+            } else {
+                elements.modelStatusIndicator.className = 'status-indicator bg-gray-400';
+                elements.modelStatusText.textContent = '模型未加载';
+                elements.runInference.disabled = true;
+                elements.batchProcess.disabled = true;
+            }
+        }
+
+        // 加载文件夹列表
+        async function loadFolders(path = '') {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/folders?path=${encodeURIComponent(path)}`);
+                if (!response.ok) throw new Error('获取文件夹失败');
+                
+                const data = await response.json();
+                elements.folderPath.value = data.current_path;
+                elements.folderList.innerHTML = '';
+                
+                // 添加父文件夹选项
+                if (data.current_path !== '/') {
+                    const parentItem = document.createElement('li');
+                    parentItem.className = 'hover:bg-gray-100 p-1 rounded cursor-pointer flex items-center';
+                    parentItem.innerHTML = `<i class="fa fa-folder-o text-gray-500 mr-2"></i> ..`;
+                    parentItem.addEventListener('click', () => {
+                        const parentPath = data.current_path.split('/').slice(0, -1).join('/') || '/';
+                        loadFolders(parentPath);
+                    });
+                    elements.folderList.appendChild(parentItem);
+                }
+                
+                // 添加子文件夹
+                data.folders.forEach(folder => {
+                    const folderItem = document.createElement('li');
+                    folderItem.className = 'hover:bg-gray-100 p-1 rounded cursor-pointer flex items-center';
+                    folderItem.innerHTML = `<i class="fa fa-folder text-yellow-500 mr-2"></i> ${folder.name}`;
+                    folderItem.addEventListener('click', () => {
+                        loadFolders(folder.path);
+                    });
+                    folderItem.addEventListener('dblclick', () => {
+                        elements.folderPath.value = folder.path;
+                    });
+                    elements.folderList.appendChild(folderItem);
+                });
+            } catch (error) {
+                console.error('加载文件夹错误:', error);
+                alert('加载文件夹失败: ' + error.message);
+            }
+        }
+
+        // 加载模型文件列表
+        async function loadModelFiles(path = '') {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/model-files?path=${encodeURIComponent(path)}`);
+                if (!response.ok) throw new Error('获取模型文件失败');
+                
+                const data = await response.json();
+                elements.modelCheckpoint.innerHTML = '<option value="">请选择模型文件</option>';
+                elements.modelConfig.innerHTML = '<option value="">请选择配置文件</option>';
+                
+                // 添加模型文件
+                data.checkpoints.forEach(checkpoint => {
+                    const option = document.createElement('option');
+                    option.value = checkpoint.path;
+                    option.textContent = checkpoint.name;
+                    elements.modelCheckpoint.appendChild(option);
+                });
+                
+                // 添加配置文件
+                data.configs.forEach(config => {
+                    const option = document.createElement('option');
+                    option.value = config.path;
+                    option.textContent = config.name;
+                    elements.modelConfig.appendChild(option);
+                });
+            } catch (error) {
+                console.error('加载模型文件错误:', error);
+                alert('加载模型文件失败: ' + error.message);
+            }
+        }
+
+        // 选择文件夹
+        async function selectFolder() {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            const folderPath = elements.folderPath.value.trim();
+            if (!folderPath) {
+                alert('请输入文件夹路径');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/select-folder`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ folder_path: folderPath })
+                });
+                
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || '选择文件夹失败');
+                
+                if (data.success) {
+                    state.totalImages = data.image_count;
+                    state.currentImageIndex = 0;
+                    elements.currentFrameIdx.textContent = state.currentImageIndex;
+                    state.annotatedObjects = {};
+                    
+                    if (data.first_image) {
+                        loadImage(data.first_image);
+                    }
+                    
+                    updateImageNavigation();
+                    updateDataStructurePreview();
+                    updateExistingCategoriesSelect();
+                }
+            } catch (error) {
+                console.error('选择文件夹错误:', error);
+                alert('选择文件夹失败: ' + error.message);
+            }
+        }
+
+        // 加载图像 - 修复版本
+        function loadImage(imagePath) {
+            if (!imagePath) {
+                elements.noImageMessage.classList.remove('hidden');
+                elements.imageWrapper.classList.add('hidden');
+                state.imageLoaded = false;
+                return;
+            }
+            
+            state.currentImage = imagePath;
+            // 使用HTTP接口加载图像，修复本地文件访问问题
+            elements.annotationImage.src = `http://${state.serverAddress}/images?path=${encodeURIComponent(imagePath)}`;
+            
+            // 显示加载状态
+            elements.noImageMessage.classList.add('hidden');
+            elements.imageWrapper.classList.remove('hidden');
+            elements.imageInfo.textContent = `图像: ${imagePath.split('/').pop()}`;
+            
+            // 强制刷新布局
+            elements.annotationCanvas.style.display = 'none';
+            elements.annotationCanvas.offsetHeight; // 触发重排
+            elements.annotationCanvas.style.display = 'block';
+            
+            // 图像加载完成后初始化画布
+            elements.annotationImage.onload = function() {
+                // 存储原始图像尺寸
+                state.originalImageWidth = this.naturalWidth;
+                state.originalImageHeight = this.naturalHeight;
+                
+                // 计算容器尺寸
+                const containerWidth = elements.imageContainer.clientWidth;
+                const containerHeight = elements.imageContainer.clientHeight || window.innerHeight * 0.7;
+                
+                // 计算合适的缩放比例
+                const widthRatio = containerWidth / state.originalImageWidth;
+                const heightRatio = containerHeight / state.originalImageHeight;
+                state.scaleFactor = Math.max(0.1, Math.min(widthRatio, heightRatio, 1)); // 确保最小缩放比例
+                
+                // 计算缩放后的尺寸
+                state.scaledImageWidth = Math.round(state.originalImageWidth * state.scaleFactor);
+                state.scaledImageHeight = Math.round(state.originalImageHeight * state.scaleFactor);
+                
+                // 设置画布尺寸与缩放后的图像一致
+                elements.annotationCanvas.width = state.scaledImageWidth;
+                elements.annotationCanvas.height = state.scaledImageHeight;
+                elements.annotationCanvas.style.width = `${state.scaledImageWidth}px`;
+                elements.annotationCanvas.style.height = `${state.scaledImageHeight}px`;
+                
+                // 设置图像显示尺寸
+                elements.annotationImage.style.width = `${state.scaledImageWidth}px`;
+                elements.annotationImage.style.height = `${state.scaledImageHeight}px`;
+                
+                // 更新容器位置信息
+                state.imageContainerRect = elements.imageWrapper.getBoundingClientRect();
+                
+                // 重绘标注点
+                drawPoints();
+                updatePointsList();
+                updateDataStructurePreview();
+                updateExistingCategoriesSelect();
+
+                state.imageLoaded = true;
+                console.log(`图像加载完成: ${imagePath}, 缩放比例: ${(state.scaleFactor * 100).toFixed(0)}%`);
+            };
+            
+            // 图像加载错误处理 - 增强版
+            elements.annotationImage.onerror = () => {
+                console.error('图像加载失败:', elements.annotationImage.src);
+                elements.noImageMessage.classList.remove('hidden');
+                elements.imageWrapper.classList.add('hidden');
+                elements.noImageMessage.innerHTML = `
+                    <i class="fa fa-exclamation-triangle text-5xl mb-4 text-orange-500"></i>
+                    <p>图像加载失败</p>
+                    <p class="text-sm mt-2">路径: ${elements.annotationImage.src}</p>
+                    <p class="text-xs text-gray-500 mt-1">请检查文件是否存在及服务器配置</p>
+                    <button onclick="loadImage('${imagePath.replace(/'/g, "\\'")}')" class="mt-2 text-primary text-sm">重试</button>
+                `;
+                state.imageLoaded = false;
+            };
+        }
+
+        // 上一张图像
+        async function prevImage() {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/image/prev`);
+                if (!response.ok) throw new Error('获取上一张图像失败');
+                
+                const data = await response.json();
+                if (data.image_path) {
+                    state.currentImageIndex = data.index;
+                    elements.currentFrameIdx.textContent = state.currentImageIndex;
+                    loadImage(data.image_path);
+                    updateImageNavigation();
+                }
+            } catch (error) {
+                console.error('获取上一张图像错误:', error);
+                alert('获取上一张图像失败: ' + error.message);
+            }
+        }
+
+        // 下一张图像
+        async function nextImage() {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/image/next`);
+                if (!response.ok) throw new Error('获取下一张图像失败');
+                
+                const data = await response.json();
+                if (data.image_path) {
+                    state.currentImageIndex = data.index;
+                    elements.currentFrameIdx.textContent = state.currentImageIndex;
+                    loadImage(data.image_path);
+                    updateImageNavigation();
+                }
+            } catch (error) {
+                console.error('获取下一张图像错误:', error);
+                alert('获取下一张图像失败: ' + error.message);
+            }
+        }
+
+        // 更新图像导航按钮状态
+        function updateImageNavigation() {
+            elements.prevImage.disabled = state.currentImageIndex <= 0;
+            elements.nextImage.disabled = state.currentImageIndex >= state.totalImages - 1;
+        }
+
+        // 加载模型
+        async function loadModel() {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            const checkpointPath = elements.modelCheckpoint.value;
+            const configPath = elements.modelConfig.value;
+            
+            if (!checkpointPath || !configPath) {
+                alert('请选择模型文件和配置文件');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`http://${state.serverAddress}/api/load-model`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        checkpoint_path: checkpointPath,
+                        config_path: configPath
+                    })
+                });
+                
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || '加载模型失败');
+                
+                if (data.success) {
+                    alert('模型加载成功');
+                    elements.runInference.disabled = false;
+                    elements.batchProcess.disabled = !state.currentFolder;
+                } else {
+                    alert('模型加载失败');
+                }
+            } catch (error) {
+                console.error('加载模型错误:', error);
+                alert('加载模型失败: ' + error.message);
+            }
+        }
+
+        // 添加标注点 - 修复版本
+        function addPoint(x, y, annObjId, label) {
+            // 验证参数
+            if (isNaN(x) || isNaN(y) || isNaN(annObjId)) {
+                console.error('无效的点参数:', x, y, annObjId);
+                return;
+            }
+
+            // 确保对象存在
+            if (!state.annotatedObjects[annObjId]) {
+                const className = state.categories[annObjId]?.class || `类别 ${annObjId}`;
+                state.annotatedObjects[annObjId] = {
+                    class: className,
+                    ann_obj_id: annObjId,
+                    ann_frame_idx: state.currentImageIndex,
+                    points: []
+                };
+            }
+
+            // 添加点到当前帧
+            const obj = state.annotatedObjects[annObjId];
+            if (obj.ann_frame_idx === state.currentImageIndex) {
+                obj.points.push({ x, y, label });
+            } else {
+                obj.ann_frame_idx = state.currentImageIndex;
+                obj.points = [{ x, y, label }];
+            }
+
+            // 刷新界面
+            drawPoints();
+            updatePointsList();
+            updateDataStructurePreview();
+            console.log(`添加新点: (${x.toFixed(2)}, ${y.toFixed(2)}) 类别: ${annObjId} 标签: ${label}`);
+        }
+
+        // 删除标注点
+        function deletePoint(pointId) {
+            if (!pointId) return;
+            
+            // 解析pointId获取对象ID和点索引
+            const [annObjId, pointIndex] = pointId.split('-').map(Number);
+            
+            if (state.annotatedObjects[annObjId] && 
+                state.annotatedObjects[annObjId].points[pointIndex] !== undefined) {
+                
+                // 删除指定点
+                state.annotatedObjects[annObjId].points.splice(pointIndex, 1);
+                
+                // 如果该对象没有点了，删除整个对象
+                if (state.annotatedObjects[annObjId].points.length === 0) {
+                    delete state.annotatedObjects[annObjId];
+                }
+                
+                // 重置选中状态
+                state.selectedPointId = null;
+                
+                // 重新绘制点并更新列表
+                drawPoints();
+                updatePointsList();
+                updateDataStructurePreview();
+                updateExistingCategoriesSelect();
+            }
+        }
+
+        // 清除所有标注点
+        function clearPoints() {
+            if (confirm('确定要清除所有标注点吗？')) {
+                state.annotatedObjects = {};
+                state.selectedPointId = null;
+                drawPoints();
+                updatePointsList();
+                updateDataStructurePreview();
+                updateExistingCategoriesSelect();
+            }
+        }
+
+        // 绘制标注点 - 修复版本
+        function drawPoints() {
+            if (!state.imageLoaded) return;
+            
+            // 清空画布
+            canvasCtx.clearRect(0, 0, elements.annotationCanvas.width, elements.annotationCanvas.height);
+            
+            // 绘制所有点
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_frame_idx === state.currentImageIndex) {
+                    obj.points.forEach((point, index) => {
+                        const isSelected = state.selectedPointId === `${obj.ann_obj_id}-${index}`;
+                        
+                        // 计算缩放后的坐标
+                        const scaledX = point.x * state.scaleFactor;
+                        const scaledY = point.y * state.scaleFactor;
+                        
+                        // 绘制点
+                        canvasCtx.fillStyle = point.label === 1 ? 'green' : 'blue';
+                        canvasCtx.beginPath();
+                        canvasCtx.arc(scaledX, scaledY, isSelected ? 6 : 4, 0, Math.PI * 2);
+                        canvasCtx.fill();
+                        
+                        // 绘制边框
+                        canvasCtx.strokeStyle = 'white';
+                        canvasCtx.lineWidth = 2;
+                        canvasCtx.stroke();
+                        
+                        // 绘制点ID
+                        const displayText = `${obj.ann_obj_id}:${index}`;
+                        canvasCtx.fillStyle = 'black';
+                        canvasCtx.font = '12px Arial';
+                        canvasCtx.fillText(displayText, scaledX + 10, scaledY - 8);
+                    });
+                }
+            });
+
+            // 调试信息
+            if (state.showDebugInfo) {
+                canvasCtx.font = '12px Arial';
+                canvasCtx.fillStyle = 'red';
+                canvasCtx.fillText(`缩放: ${(state.scaleFactor * 100).toFixed(0)}%`, 10, 20);
+                canvasCtx.fillText(`尺寸: ${state.scaledImageWidth}x${state.scaledImageHeight}`, 10, 40);
+            }
+        }
+
+        // 更新标注点列表
+        function updatePointsList() {
+            elements.pointsList.innerHTML = '';
+            
+            // 收集当前帧的所有点
+            const allPoints = [];
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_frame_idx === state.currentImageIndex) {
+                    obj.points.forEach((point, index) => {
+                        allPoints.push({
+                            pointId: `${obj.ann_obj_id}-${index}`,
+                            annObjId: obj.ann_obj_id,
+                            className: obj.class,
+                            x: Math.round(point.x),
+                            y: Math.round(point.y),
+                            label: point.label
+                        });
+                    });
+                }
+            });
+            
+            if (allPoints.length === 0) {
+                elements.pointsList.innerHTML = '<div class="text-gray-500 italic">没有标注点</div>';
+                return;
+            }
+            
+            // 按类别ID排序
+            allPoints.sort((a, b) => a.annObjId - b.annObjId);
+            
+            allPoints.forEach(point => {
+                const isSelected = point.pointId === state.selectedPointId;
+                const labelClass = point.label === 1 ? 'left-click' : 'right-click';
+                const labelText = point.label === 1 ? '前景' : '背景';
+                
+                const listItem = document.createElement('div');
+                listItem.className = `p-2 rounded ${isSelected ? 'bg-primary/10 border border-primary/30' : 'bg-gray-50 border border-gray-200'}`;
+                
+                // 获取所有可用的类别ID
+                const categoryIds = Object.keys(state.categories).sort((a, b) => a - b);
+                
+                // 生成类别选择框选项
+                let categoryOptions = '';
+                categoryIds.forEach(id => {
+                    const selected = parseInt(id) === point.annObjId ? 'selected' : '';
+                    categoryOptions += `<option value="${id}" ${selected}>${state.categories[id].class} (ID: ${id})</option>`;
+                });
+                
+                listItem.innerHTML = `
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <div><span class="font-medium">${point.className}</span> (ID: ${point.annObjId})</div>
+                            <div class="text-xs text-gray-600">坐标: (${point.x}, ${point.y})</div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="click-type ${labelClass}">${labelText}</span>
+                            <select class="text-xs border border-gray-300 rounded">
+                                ${categoryOptions}
+                            </select>
+                            <button class="text-red-500 hover:text-red-700">
+                                <i class="fa fa-times"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+                
+                // 点击选择点
+                listItem.addEventListener('click', (e) => {
+                    // 忽略选择框和删除按钮的点击
+                    if (!e.target.closest('select') && !e.target.closest('button')) {
+                        state.selectedPointId = point.pointId;
+                        drawPoints();
+                        updatePointsList();
+                    }
+                });
+                
+                // 更改点的类别
+                const select = listItem.querySelector('select');
+                select.addEventListener('change', (e) => {
+                    updatePointCategory(point.pointId, parseInt(e.target.value));
+                });
+                
+                // 手动删除点
+                listItem.querySelector('button').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    deletePoint(point.pointId);
+                });
+                
+                elements.pointsList.appendChild(listItem);
+            });
+        }
+
+        // 更新数据结构预览
+        function updateDataStructurePreview() {
+            // 为每个类别生成数据结构
+            const previewData = {};
+            
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_frame_idx === state.currentImageIndex && obj.points.length > 0) {
+                    previewData[obj.ann_obj_id] = {
+                        class: obj.class,
+                        ann_obj_id: obj.ann_obj_id,
+                        ann_frame_idx: obj.ann_frame_idx,
+                        points: obj.points.map(p => [p.x, p.y]),
+                        labels: obj.points.map(p => p.label)
+                    };
+                }
+            });
+            
+            // 如果没有数据，显示空结构
+            if (Object.keys(previewData).length === 0) {
+                elements.dataStructurePreview.textContent = `{
+  "class": "",
+  "ann_obj_id": 1,
+  "ann_frame_idx": ${state.currentImageIndex},
+  "points": [],
+  "labels": []
+}`;
+            } else {
+                elements.dataStructurePreview.textContent = JSON.stringify(previewData, null, 2);
+            }
+        }
+
+        // 辅助函数：为选择框生成类别选项
+        function getCategoryOptions(selectedId) {
+            let options = '';
+            const categoryIds = Object.keys(state.categories).sort((a, b) => a - b);
+            
+            if (categoryIds.length === 0) {
+                options += `<option value="1" ${selectedId === 1 ? 'selected' : ''}>1 (未定义)</option>`;
+                return options;
+            }
+            
+            categoryIds.forEach(id => {
+                const selected = selectedId === parseInt(id) ? 'selected' : '';
+                options += `<option value="${id}" ${selected}>${state.categories[id].class} (ID: ${id})</option>`;
+            });
+            
+            return options;
+        }
+
+        // 更新类别选择下拉框
+        function updateCategorySelection() {
+            const selectedId = parseInt(elements.newPointKey.value) || 1;
+            elements.newPointKey.innerHTML = getCategoryOptions(selectedId);
+        }
+
+        // 添加新类别
+        // 在addNewCategory函数中，将id存储为字符串
+        function addNewCategory() {
+            const categoryId = parseInt(elements.newCategoryKey.value);
+            const categoryName = elements.newCategoryName.value.trim() || `类别 ${categoryId}`;
+            
+            if (isNaN(categoryId) || categoryId < 1) {
+                alert('请输入有效的类别ID（正整数）');
+                return;
+            }
+            
+            // 添加或更新类别 - 将id转换为字符串
+            state.categories[categoryId] = {
+                class: categoryName,
+                id: categoryId.toString()  // 关键修改：将数字ID转换为字符串
+            };
+            
+            // 更新UI
+            updateCategoriesList();
+            updateCategorySelection();
+            updateExistingCategoriesSelect();
+            
+            // 清空输入框
+            elements.newCategoryName.value = '';
+            
+            // 更新现有标注点的类别名称
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_obj_id === categoryId) {
+                    obj.class = categoryName;
+                }
+            });
+            
+            // 更新点列表和数据预览
+            updatePointsList();
+            updateDataStructurePreview();
+        }
+
+        // 更新类别列表显示
+        function updateCategoriesList() {
+            elements.categoriesList.innerHTML = '';
+            
+            const categoryIds = Object.keys(state.categories).sort((a, b) => a - b);
+            
+            if (categoryIds.length === 0) {
+                elements.categoriesList.innerHTML = '<div class="text-gray-500 italic">暂无类别定义</div>';
+                return;
+            }
+            
+            categoryIds.forEach(id => {
+                const category = state.categories[id];
+                const annObjId = parseInt(id);
+                
+                // 计算当前帧该类别的点数量
+                let pointCount = 0;
+                if (state.annotatedObjects[annObjId] && 
+                    state.annotatedObjects[annObjId].ann_frame_idx === state.currentImageIndex) {
+                    pointCount = state.annotatedObjects[annObjId].points.length;
+                }
+                
+                const listItem = document.createElement('div');
+                listItem.className = 'flex justify-between items-center p-1 border border-gray-200 rounded';
+                listItem.innerHTML = `
+                    <div>
+                        <div class="font-medium">${category.class}</div>
+                        <div class="text-xs text-gray-500">ID: ${id} | 点: ${pointCount}</div>
+                    </div>
+                    <button class="text-red-500 hover:text-red-700 text-xs" data-id="${id}">
+                        <i class="fa fa-trash"></i>
+                    </button>
+                `;
+                
+                // 删除类别
+                listItem.querySelector('button').addEventListener('click', (e) => {
+                    const idToDelete = parseInt(e.currentTarget.dataset.id);
+                    if (confirm(`确定要删除类别 "${state.categories[idToDelete].class}" 吗？`)) {
+                        delete state.categories[idToDelete];
+                        updateCategoriesList();
+                        updateCategorySelection();
+                        updateExistingCategoriesSelect();
+                    }
+                });
+                
+                elements.categoriesList.appendChild(listItem);
+            });
+        }
+
+        // 更新现有类别选择框
+        function updateExistingCategoriesSelect() {
+            elements.existingCategoriesSelect.innerHTML = '<option value="">-- 选择一个类别 --</option>';
+            
+            const categoryIds = Object.keys(state.categories).sort((a, b) => a - b);
+            
+            categoryIds.forEach(id => {
+                const category = state.categories[id];
+                const option = document.createElement('option');
+                option.value = id;
+                option.textContent = `${category.class} (ID: ${id})`;
+                elements.existingCategoriesSelect.appendChild(option);
+            });
+            
+            // 如果没有选中的类别，隐藏详情
+            if (!elements.existingCategoriesSelect.value) {
+                elements.categoryDetails.classList.add('hidden');
+            }
+        }
+
+        // 显示类别详情
+        function showCategoryDetails(categoryId) {
+            if (!categoryId || !state.categories[categoryId]) {
+                elements.categoryDetails.classList.add('hidden');
+                return;
+            }
+            
+            const category = state.categories[categoryId];
+            const annObjId = parseInt(categoryId);
+            
+            // 计算当前帧该类别的点数量
+            let pointCount = 0;
+            if (state.annotatedObjects[annObjId] && 
+                state.annotatedObjects[annObjId].ann_frame_idx === state.currentImageIndex) {
+                pointCount = state.annotatedObjects[annObjId].points.length;
+            }
+            
+            elements.categoryClass.textContent = category.class;
+            elements.categoryObjId.textContent = categoryId;
+            elements.categoryPointCount.textContent = pointCount;
+            
+            elements.categoryDetails.classList.remove('hidden');
+        }
+
+        // 使用选中的类别进行标注
+        function useSelectedCategory() {
+            const categoryId = elements.existingCategoriesSelect.value;
+            if (!categoryId) return;
+            
+            elements.newPointKey.value = categoryId;
+            alert(`已切换到类别: ${state.categories[categoryId].class} (ID: ${categoryId})`);
+        }
+
+        // 更新点的类别
+        function updatePointCategory(pointId, newAnnObjId) {
+            if (!pointId || isNaN(newAnnObjId)) return;
+            
+            // 解析pointId获取原始对象ID和点索引
+            const [oldAnnObjId, pointIndex] = pointId.split('-').map(Number);
+            
+            // 如果对象ID没有变化，不需要处理
+            if (oldAnnObjId === newAnnObjId) return;
+            
+            // 获取原始点数据
+            if (!state.annotatedObjects[oldAnnObjId] || 
+                state.annotatedObjects[oldAnnObjId].points[pointIndex] === undefined) {
+                return;
+            }
+            
+            const pointData = state.annotatedObjects[oldAnnObjId].points[pointIndex];
+            
+            // 从旧对象中删除点
+            state.annotatedObjects[oldAnnObjId].points.splice(pointIndex, 1);
+            // 如果旧对象没有点了，删除整个对象
+            if (state.annotatedObjects[oldAnnObjId].points.length === 0) {
+                delete state.annotatedObjects[oldAnnObjId];
+            }
+            
+            // 添加点到新对象
+            if (!state.annotatedObjects[newAnnObjId]) {
+                // 获取类别名称，如果不存在则使用默认值
+                const className = state.categories[newAnnObjId]?.class || `类别 ${newAnnObjId}`;
+                
+                state.annotatedObjects[newAnnObjId] = {
+                    class: className,
+                    ann_obj_id: newAnnObjId,
+                    ann_frame_idx: state.currentImageIndex,
+                    points: []
+                };
+            }
+            
+            // 确保新对象属于当前帧
+            if (state.annotatedObjects[newAnnObjId].ann_frame_idx !== state.currentImageIndex) {
+                state.annotatedObjects[newAnnObjId].ann_frame_idx = state.currentImageIndex;
+                state.annotatedObjects[newAnnObjId].points = [];
+            }
+            
+            // 添加点
+            state.annotatedObjects[newAnnObjId].points.push(pointData);
+            
+            // 重置选中状态
+            state.selectedPointId = null;
+            
+            // 更新UI
+            drawPoints();
+            updatePointsList();
+            updateDataStructurePreview();
+            updateExistingCategoriesSelect();
+        }
+
+        // 同时修改validateInferenceData函数，确保ID验证正确
+        function validateInferenceData(data) {
+            const errors = [];
+            
+            // 验证标注对象
+            if (typeof data.annotations !== 'object' || data.annotations === null) {
+                errors.push("标注数据格式无效");
+                return errors;
+            }
+            
+            Object.values(data.annotations).forEach(obj => {
+                // 验证ann_obj_id - 可以是数字或字符串
+                if ((typeof obj.ann_obj_id !== 'number' && typeof obj.ann_obj_id !== 'string') || 
+                    (typeof obj.ann_obj_id === 'number' && obj.ann_obj_id < 1) ||
+                    (typeof obj.ann_obj_id === 'string' && (parseInt(obj.ann_obj_id) < 1 || isNaN(parseInt(obj.ann_obj_id))))) {
+                    errors.push(`对象ID必须是正整数或正整数字符串，当前值: ${obj.ann_obj_id}`);
+                }
+                
+                // 其余验证逻辑保持不变...
+                // 验证ann_frame_idx
+                if (typeof obj.ann_frame_idx !== 'number' || obj.ann_frame_idx < 0) {
+                    errors.push(`帧索引必须是非负整数，当前值: ${obj.ann_frame_idx}`);
+                }
+                
+                // 验证points
+                if (!Array.isArray(obj.points) || obj.points.length === 0) {
+                    errors.push(`对象 ${obj.ann_obj_id} 没有标注点`);
+                } else {
+                    obj.points.forEach((point, index) => {
+                        if (!Array.isArray(point) || point.length !== 2 || 
+                            typeof point[0] !== 'number' || typeof point[1] !== 'number') {
+                            errors.push(`对象 ${obj.ann_obj_id} 的点 ${index} 格式无效`);
+                        }
+                    });
+                }
+                
+                // 验证labels
+                if (!Array.isArray(obj.labels) || obj.labels.length !== obj.points.length) {
+                    errors.push(`对象 ${obj.ann_obj_id} 的标签数量与点数量不匹配`);
+                } else {
+                    obj.labels.forEach((label, index) => {
+                        if (typeof label !== 'number' || (label !== 0 && label !== 1)) {
+                            errors.push(`对象 ${obj.ann_obj_id} 的标签 ${index} 必须是0或1`);
+                        }
+                    });
+                }
+            });
+            
+            // 检查图像路径
+            if (!data.image_path || typeof data.image_path !== 'string' || data.image_path.trim() === '') {
+                errors.push("图像路径无效");
+            }
+            
+            return errors;
+        }
+
+        // 运行推理
+        async function runInference() {
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            // 检查是否有任何点
+            let hasPoints = false;
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_frame_idx === state.currentImageIndex && obj.points.length > 0) {
+                    hasPoints = true;
+                }
+            });
+            
+            if (!hasPoints) {
+                alert('请先添加标注点');
+                return;
+            }
+            
+            if (!state.modelLoaded) {
+                alert('请先加载模型');
+                return;
+            }
+            
+            try {
+                // 显示加载状态
+                elements.inferenceResults.innerHTML = '<div class="flex items-center justify-center"><i class="fa fa-spinner fa-spin mr-2"></i> 正在运行推理...</div>';
+                
+                // 准备发送的数据
+                const objectsData = {};
+                
+                Object.values(state.annotatedObjects).forEach(obj => {
+                    if (obj.ann_frame_idx === state.currentImageIndex && obj.points.length > 0) {
+                        objectsData[obj.ann_obj_id] = {
+                            class: obj.class,
+                            ann_obj_id: obj.ann_obj_id,
+                            ann_frame_idx: obj.ann_frame_idx,
+                            points: obj.points.map(p => [p.x, p.y]),
+                            labels: obj.points.map(p => p.label)
+                        };
+                    }
+                });
+                
+                const requestData = {
+                    annotations: objectsData,
+                    image_path: state.currentImage,
+                    categories: state.categories
+                };
+                
+                // 验证数据格式
+                const validationErrors = validateInferenceData(requestData);
+                if (validationErrors.length > 0) {
+                    let errorHtml = '<div class="text-red-500">数据验证失败：</div>';
+                    errorHtml += '<ul class="error-details list-disc list-inside">';
+                    validationErrors.forEach(error => {
+                        errorHtml += `<li>${error}</li>`;
+                    });
+                    errorHtml += '</ul>';
+                    elements.inferenceResults.innerHTML = errorHtml;
+                    return;
+                }
+                
+                // 打印发送的数据用于调试
+                console.log('发送推理请求数据:', requestData);
+                
+                const response = await fetch(`http://${state.serverAddress}/api/process-points`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(requestData)
+                });
+                
+                // 获取响应文本
+                const responseText = await response.text();
+                console.log('推理响应状态:', response.status);
+                console.log('推理响应内容:', responseText);
+                
+                // 尝试解析JSON
+                let data;
+                try {
+                    data = JSON.parse(responseText);
+                } catch (e) {
+                    throw new Error(`服务器返回无效JSON: ${responseText}`);
+                }
+                
+                if (!response.ok) {
+                    // 处理错误响应
+                    let errorMessage = data.error || '推理失败';
+                    
+                    // 处理422错误的详细信息
+                    if (response.status === 422 && data.detail) {
+                        errorMessage += '<div class="error-details">';
+                        if (Array.isArray(data.detail)) {
+                            errorMessage += '<ul class="list-disc list-inside">';
+                            data.detail.forEach(detail => {
+                                errorMessage += `<li>${detail.loc.join('.')}: ${detail.msg}</li>`;
+                            });
+                            errorMessage += '</ul>';
+                        } else {
+                            errorMessage += data.detail;
+                        }
+                        errorMessage += '</div>';
+                    }
+                    
+                    throw new Error(errorMessage);
+                }
+                
+                if (data.success) {
+                    // 显示推理结果
+                    displayInferenceResults(data.results);
+                    // 在主画布上绘制掩码
+                    drawMasksOnMainCanvas(data.results);
+                     
+                    // 检查mask中是否有true值
+                    let hasTrueValues = false;
+                    let trueCount = 0;
+                    let totalCount = 0;
+                     
+                    // 遍历所有结果
+                    data.results.forEach(result => {
+                        if (result.masks && Array.isArray(result.masks)) {
+                            // 遍历每个结果中的所有掩码
+                            result.masks.forEach(mask => {
+                                if (Array.isArray(mask)) {
+                                    // 遍历掩码的每一行
+                                    mask.forEach(row => {
+                                        if (Array.isArray(row)) {
+                                            // 遍历行中的每个元素
+                                            row.forEach(value => {
+                                                totalCount++;
+                                                if (value) {
+                                                    hasTrueValues = true;
+                                                    trueCount++;
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                    });
+                     
+                    // 创建检查结果容器
+                    const maskCheckContainer = document.createElement('div');
+                    maskCheckContainer.className = 'mt-2 p-3 border rounded-lg';
+                     
+                    if (hasTrueValues) {
+                        maskCheckContainer.innerHTML = `
+                            <div class="text-green-600 font-medium">✓ 掩码包含有效标注</div>
+                            <div class="text-sm mt-1">
+                                有效标注占比: ${trueCount}/${totalCount} (${totalCount > 0 ? ((trueCount/totalCount)*100).toFixed(2) : 0}%)
+                            </div>
+                        `;
+                    } else {
+                        maskCheckContainer.innerHTML = '<div class="text-red-600 font-medium">✗ 掩码中没有包含true值</div>';
+                    }
+                     
+                    // 将结果添加到页面上
+                    const resultsWrapper = elements.inferenceResults.parentNode;
+                    // 移除之前可能存在的检查结果容器
+                    const existingCheckContainer = resultsWrapper.querySelector('.mt-2.p-3.border');
+                    if (existingCheckContainer) {
+                        existingCheckContainer.remove();
+                    }
+                    resultsWrapper.appendChild(maskCheckContainer);
+                } else {
+                    elements.inferenceResults.innerHTML = `<div class="text-red-500">推理失败: ${data.error || '未知错误'}</div>`;
+                }
+            } catch (error) {
+                console.error('推理错误:', error);
+                elements.inferenceResults.innerHTML = `<div class="text-red-500">推理失败: ${error.message}</div>`;
+            }
+        }
+
+        // 显示推理结果
+        function displayInferenceResults(results) {
+            if (!results || results.length === 0) {
+                elements.inferenceResults.innerHTML = '<div>没有生成任何掩码结果</div>';
+                return;
+            }
+            
+            // 获取当前图像的尺寸信息
+            const imageWidth = elements.annotationImage.offsetWidth;
+            const imageHeight = elements.annotationImage.offsetHeight;
+            
+            // 创建结果容器
+            const resultsContainer = document.createElement('div');
+            resultsContainer.className = 'grid grid-cols-1 md:grid-cols-2 gap-4';
+            
+            results.forEach(result => {
+                const { class: className, ann_obj_id, masks, obj_ids } = result;
+                
+                // 如果这个结果没有掩码，跳过
+                if (!masks || masks.length === 0) {
+                    return;
+                }
+                
+                // 为这个标注对象创建一个标题卡片
+                const objectHeader = document.createElement('div');
+                objectHeader.className = 'col-span-full border-b border-gray-200 pb-2 mb-2';
+                objectHeader.innerHTML = `<h3 class="font-medium">${className} (ID: ${ann_obj_id})</h3>`;
+                resultsContainer.appendChild(objectHeader);
+                
+                // 为每个掩码创建一个卡片
+                masks.forEach((mask, index) => {
+                    const objId = obj_ids[index];
+                    const resultCard = document.createElement('div');
+                    resultCard.className = 'border border-gray-200 rounded-lg p-3';
+                    
+                    // 创建标题
+                    const cardHeader = document.createElement('div');
+                    cardHeader.className = 'font-medium mb-2 text-sm';
+                    cardHeader.textContent = `对象 ${objId} 的掩码 #${index + 1}`;
+                    resultCard.appendChild(cardHeader);
+                    
+                    // 创建画布容器
+                    const canvasContainer = document.createElement('div');
+                    canvasContainer.className = 'flex justify-center';
+                    
+                    // 创建原始掩码画布
+                    const maskCanvas = document.createElement('canvas');
+                    maskCanvas.className = 'max-w-full';
+                    
+                    // 创建缩放后的掩码画布
+                    const scaledMaskCanvas = document.createElement('canvas');
+                    scaledMaskCanvas.className = 'max-w-full border border-gray-100';
+                    const scaledCtx = scaledMaskCanvas.getContext('2d');
+                    
+                    // 绘制掩码
+                    if (mask && Array.isArray(mask) && mask.length > 0) {
+                        const originalMaskHeight = mask.length;
+                        const originalMaskWidth = mask[0].length;
+                        
+                        // 设置原始掩码画布尺寸
+                        maskCanvas.width = originalMaskWidth;
+                        maskCanvas.height = originalMaskHeight;
+                        const ctx = maskCanvas.getContext('2d');
+                        
+                        // 创建图像数据
+                        const imageData = ctx.createImageData(originalMaskWidth, originalMaskHeight);
+                        const data = imageData.data;
+                        
+                        // 填充掩码数据
+                        for (let y = 0; y < originalMaskHeight; y++) {
+                            for (let x = 0; x < originalMaskWidth; x++) {
+                                const index = (y * originalMaskWidth + x) * 4;
+                                const value = mask[y][x] ? 255 : 0;
+                                data[index] = 0;       // R
+                                data[index + 1] = 255; // G
+                                data[index + 2] = 0;   // B
+                                data[index + 3] = value; // A
+                            }
+                        }
+                        
+                        ctx.putImageData(imageData, 0, 0);
+                        
+                        // 设置缩放后的掩码画布尺寸
+                        scaledMaskCanvas.width = imageWidth;
+                        scaledMaskCanvas.height = imageHeight;
+                        
+                        // 创建临时画布用于缩放
+                        const tempCanvas = document.createElement('canvas');
+                        tempCanvas.width = originalMaskWidth;
+                        tempCanvas.height = originalMaskHeight;
+                        const tempCtx = tempCanvas.getContext('2d');
+                        tempCtx.putImageData(imageData, 0, 0);
+                        
+                        // 绘制缩放后的掩码到scaledMaskCanvas
+                        scaledCtx.drawImage(tempCanvas, 0, 0, imageWidth, imageHeight);
+                        
+                        // 添加尺寸信息
+                        const sizeInfo = document.createElement('div');
+                        sizeInfo.className = 'text-xs text-gray-500 mt-1 text-center';
+                        sizeInfo.textContent = `原始尺寸: ${originalMaskWidth}x${originalMaskHeight} | 图像尺寸: ${imageWidth}x${imageHeight}`;
+                        
+                        canvasContainer.appendChild(maskCanvas);
+                        canvasContainer.appendChild(sizeInfo);
+                        resultCard.appendChild(canvasContainer);
+                        
+                        // 添加缩放后的掩码显示
+                        const scaledContainer = document.createElement('div');
+                        scaledContainer.className = 'text-xs text-gray-500 mt-2 text-center';
+                        scaledContainer.innerHTML = '<div class="mb-1">缩放至图像尺寸:</div>';
+                        scaledContainer.appendChild(scaledMaskCanvas);
+                        resultCard.appendChild(scaledContainer);
+                        
+                        resultsContainer.appendChild(resultCard);
+                    }
+                });
+            });
+            
+            elements.inferenceResults.innerHTML = '';
+            elements.inferenceResults.appendChild(resultsContainer);
+        }
+        
+        // 辅助函数：将十六进制颜色转换为RGB
+        function hexToRgb(hex) {
+            hex = hex.replace('#', '');
+            const r = parseInt(hex.substring(0, 2), 16);
+            const g = parseInt(hex.substring(2, 4), 16);
+            const b = parseInt(hex.substring(4, 6), 16);
+            return { r, g, b };
+        }
+
+        // 在主标注画布上绘制掩码
+        function drawMasksOnMainCanvas(results) {
+            if (!state.imageLoaded || !results || results.length === 0) {
+                return;
+            }
+            
+            const ctx = elements.annotationCanvas.getContext('2d');
+            const imageWidth = state.originalImageWidth;
+            const imageHeight = state.originalImageHeight;
+            
+            // 首先清除画布上的所有掩码（保留标注点）
+            drawPoints();
+            
+            results.forEach(result => {
+                const { masks, obj_ids } = result;
+                
+                if (!masks || masks.length === 0) {
+                    return;
+                }
+                
+                masks.forEach((mask, index) => {
+                    const objId = obj_ids[index];
+                    const color = getColorForKey(objId);
+                    const rgb = hexToRgb(color);
+                    
+                    const originalMaskHeight = mask.length;
+                    const originalMaskWidth = originalMaskHeight > 0 ? mask[0].length : 0;
+                    
+                    if (originalMaskWidth > 0 && originalMaskHeight > 0) {
+                        // 计算掩码到原始图像的缩放比例
+                        const maskToImageScaleX = imageWidth / originalMaskWidth;
+                        const maskToImageScaleY = imageHeight / originalMaskHeight;
+                         
+                        // 然后计算到显示尺寸的缩放比例
+                        const scaleX = maskToImageScaleX * state.scaleFactor;
+                        const scaleY = maskToImageScaleY * state.scaleFactor;
+                         
+                        // 在主画布上绘制缩放后的掩码
+                        ctx.fillStyle = `${color}60`; // 添加透明度
+                        ctx.globalAlpha = 0.5;
+                        
+                        for (let y = 0; y < originalMaskHeight; y++) {
+                            for (let x = 0; x < originalMaskWidth; x++) {
+                                if (mask[y][x]) {
+                                    // 绘制缩放后的点
+                                    ctx.fillRect(
+                                        Math.round(x * scaleX),
+                                        Math.round(y * scaleY),
+                                        Math.max(1, Math.round(scaleX)),
+                                        Math.max(1, Math.round(scaleY))
+                                    );
+                                }
+                            }
+                        }
+                        
+                        ctx.globalAlpha = 1.0;
+                    }
+                });
+            });
+        }
+
+        // 鼠标点击处理逻辑 - 修复版本
+        function handleCanvasClick(e, isRightClick = false) {
+            if (!state.imageLoaded) {
+                alert('请先加载图像');
+                return false;
+            }
+
+            // 验证画布尺寸
+            if (state.scaledImageWidth <= 0 || state.scaledImageHeight <= 0) {
+                console.error('无效的画布尺寸:', state.scaledImageWidth, state.scaledImageHeight);
+                return false;
+            }
+
+            // 获取画布位置和尺寸
+            const canvas = elements.annotationCanvas;
+            const rect = canvas.getBoundingClientRect();
+            
+            // 计算相对画布的坐标（考虑滚动和边框）
+            const canvasX = e.clientX - rect.left;
+            const canvasY = e.clientY - rect.top;
+
+            // 检查是否在画布范围内
+            if (canvasX < 0 || canvasX > rect.width || canvasY < 0 || canvasY > rect.height) {
+                console.warn('点击位置在画布外:', canvasX, canvasY);
+                return false;
+            }
+
+            // 转换为原始图像坐标
+            const originalX = canvasX / state.scaleFactor;
+            const originalY = canvasY / state.scaleFactor;
+            console.log(`点击坐标 - 画布: (${canvasX.toFixed(2)}, ${canvasY.toFixed(2)}) 原始: (${originalX.toFixed(2)}, ${originalY.toFixed(2)})`);
+
+            // 检查是否点击了已有标注点
+            let clickedPointId = null;
+            Object.values(state.annotatedObjects).forEach(obj => {
+                if (obj.ann_frame_idx === state.currentImageIndex) {
+                    obj.points.forEach((point, index) => {
+                        const pointCanvasX = point.x * state.scaleFactor;
+                        const pointCanvasY = point.y * state.scaleFactor;
+                        const distance = Math.hypot(canvasX - pointCanvasX, canvasY - pointCanvasY);
+                        
+                        if (distance < 6) { // 点击判定范围
+                            clickedPointId = `${obj.ann_obj_id}-${index}`;
+                        }
+                    });
+                }
+            });
+
+            if (clickedPointId) {
+                // 选中已有点
+                state.selectedPointId = clickedPointId;
+                drawPoints();
+                updatePointsList();
+                return true;
+            } else if (elements.newPointKey.value) {
+                // 添加新点（左键:1 右键:0）
+                const selectedAnnObjId = parseInt(elements.newPointKey.value);
+                const label = isRightClick ? 0 : 1;
+                addPoint(originalX, originalY, selectedAnnObjId, label);
+                return true;
+            }
+            
+            console.error('未选择标注类别');
+            alert('请先选择标注类别');
+            return false;
+        }
+
+        // 添加事件监听器 - 修复版本
+        function addEventListeners() {
+            // 服务器连接
+            elements.connectServer.addEventListener('click', connectWebSocket);
+            
+            // 文件夹相关
+            elements.browseFolder.addEventListener('click', () => loadFolders(elements.folderPath.value));
+            elements.selectFolder.addEventListener('click', selectFolder);
+            elements.refreshFolders.addEventListener('click', () => loadFolders(elements.folderPath.value));
+            
+            // 模型相关
+            elements.loadModel.addEventListener('click', loadModel);
+            
+            // 图像导航
+            elements.prevImage.addEventListener('click', prevImage);
+            elements.nextImage.addEventListener('click', nextImage);
+            
+            // 标注点控制
+            elements.clearPoints.addEventListener('click', clearPoints);
+            elements.deletePoint.addEventListener('click', () => {
+                if (state.selectedPointId !== null) {
+                    deletePoint(state.selectedPointId);
+                } else {
+                    alert('请先选择一个点');
+                }
+            });
+            
+            // 推理
+            elements.runInference.addEventListener('click', runInference);
+            
+            // 鼠标点击事件 - 修复版本
+            elements.annotationCanvas.addEventListener('click', (e) => {
+                e.stopPropagation(); // 阻止事件冒泡
+                handleCanvasClick(e, false);
+            });
+
+            // 右键点击事件 - 修复版本
+            elements.annotationCanvas.addEventListener('contextmenu', (e) => {
+                e.preventDefault(); // 阻止默认右键菜单
+                e.stopPropagation();
+                handleCanvasClick(e, true);
+            });
+            
+            // 类别管理
+            elements.addCategory.addEventListener('click', addNewCategory);
+            elements.existingCategoriesSelect.addEventListener('change', (e) => {
+                showCategoryDetails(e.target.value);
+            });
+            elements.useThisCategory.addEventListener('click', useSelectedCategory);
+
+            // 批量处理按钮点击事件
+            elements.batchProcess.addEventListener('click', runBatchProcessing);
+
+            // 窗口大小变化时重新调整画布
+            window.addEventListener('resize', () => {
+                if (state.imageLoaded) {
+                    loadImage(state.currentImage); // 重新加载图像以调整尺寸
+                }
+            });
+        }
+
+        // 生成颜色的辅助函数
+        function getColorForKey(key) {
+            // 为相同的key生成相同的颜色
+            let hash = 0;
+            const str = key.toString();
+            for (let i = 0; i < str.length; i++) {
+                hash = ((hash << 5) - hash) + str.charCodeAt(i);
+                hash |= 0; // 转换为32位整数
+            }
+            
+            // 使用哈希值生成RGB颜色
+            const color = [
+                (hash >> 16) & 0xFF,
+                (hash >> 8) & 0xFF,
+                hash & 0xFF
+            ];
+            
+            // 确保颜色足够明亮
+            const brightness = (color[0] * 299 + color[1] * 587 + color[2] * 114) / 1000;
+            if (brightness < 128) {
+                // 如果颜色太暗，增加亮度
+                for (let i = 0; i < 3; i++) {
+                    color[i] = Math.min(255, color[i] + 128);
+                }
+            }
+            
+            // 转换为十六进制
+            return `#${((1 << 24) + (color[0] << 16) + (color[1] << 8) + color[2]).toString(16).slice(1)}`;
+        }
+
+        // 批量处理函数
+        // 替换前端 batchProcess 相关函数（web.html 中）
+        // 修改批量处理函数，仅触发后端接口不发送数据
+        // 修改批量处理函数，包含空的必填字段
+        async function runBatchProcessing() {
+            // 保留基础验证逻辑
+            if (!state.isConnected) {
+                alert('请先连接到服务器');
+                return;
+            }
+            
+            if (!state.modelLoaded) {
+                alert('请先加载模型');
+                return;
+            }
+            
+            if (!state.currentFolder) {
+                alert('请先选择文件夹');
+                return;
+            }
+            
+            try {
+                // 显示加载状态
+                elements.inferenceResults.innerHTML = '<div class="flex items-center justify-center"><i class="fa fa-spinner fa-spin mr-2"></i> 正在进行批量标注...</div>';
+                
+                // 关键修改：包含空的必填字段以满足后端验证
+                const requestData = {
+                    folder_path: state.currentFolder,
+                    annotations: {},  // 添加空的annotations字段
+                    categories: {}    // 添加空的categories字段
+                };
+                console.log('批量处理请求（含空必填字段）:', JSON.stringify(requestData, null, 2));
+                
+                // 发送请求
+                const response = await fetch(`http://${state.serverAddress}/api/batch-process`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(requestData)
+                });
+                
+                // 解析响应
+                const responseText = await response.text();
+                console.log('批量处理响应状态码:', response.status);
+                console.log('批量处理响应内容:', responseText);
+                
+                let data;
+                try {
+                    data = JSON.parse(responseText);
+                } catch (e) {
+                    throw new Error(`服务器返回无效JSON: ${responseText}（状态码: ${response.status}）`);
+                }
+                
+                if (!response.ok) {
+                    const errorMsg = data.error || 
+                                    (data.detail ? JSON.stringify(data.detail) : '未知错误');
+                    throw new Error(`后端处理失败（状态码: ${response.status}）: ${errorMsg}`);
+                }
+                
+                if (data.success) {
+                    elements.inferenceResults.innerHTML = `<div class="text-green-500">
+                        <i class="fa fa-check-circle mr-1"></i> 批量标注完成
+                        <div class="mt-2">视频已保存至: ${data.video_path || '未知路径'}</div>
+                        <div class="mt-1">处理帧数: ${data.processed_frames || 0}</div>
+                    </div>`;
+                }
+            } catch (error) {
+                console.error('批量处理错误:', error);
+                elements.inferenceResults.innerHTML = `<div class="text-red-500">
+                    批量处理失败: ${error.message}
+                    <div class="mt-2 text-xs bg-red-50 p-2 rounded">
+                        请查看控制台获取详细信息
+                    </div>
+                </div>`;
+            }
+        }
+
+
+// 如果需要完全不发送任何数据，可以将请求体改为空对象
+// 修改body部分为: body: JSON.stringify({})
+// 或根据后端要求完全移除body（但POST请求通常需要有body）
+
+
+        // 初始化应用
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
